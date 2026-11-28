@@ -207,8 +207,10 @@ section of the log server, with every key and its default:
 "<file>", "privateKey": "<file>" } }` for HTTPS on the upload port, paths
 beside the configuration file; `publicURL` the URL charging stations are told;
 `httpUploadTimeout` how many seconds one HTTP upload may take from its first
-byte to its last (an hour; at most a day); `maxFileSize` at most 2147483647
-bytes, Hermod's largest request body.
+byte to its last (an hour; at most a day); `maxFileSize` any number of bytes
+a file can have - 10737418240 for 10 GiB, say. An upload is streamed to the
+disk, so Hermod's limit of a body held in memory (8 MiB) is not its limit, and
+that of a body streamed is 64 bits.
 
 SFTP is served by default on a log server; `"ssh": { "sftp": false }` switches
 it off for the whole node.
