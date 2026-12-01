@@ -143,7 +143,7 @@ namespace cloud.charging.open.LogServer
 
         #endregion
 
-        #region (private static) UploadPortOf(Rest) / UploadsOf(Rest)
+        #region (private static) UploadPortOf(Rest) / UploadListenOf(Rest, AnyAddress) / UploadsOf(Rest)
 
         /// <summary>
         /// The port HTTP uploads are taken on, as the log server's own switches
@@ -164,6 +164,52 @@ namespace cloud.charging.open.LogServer
                     return IPPort.Parse(port);
 
             return LogServerSettings.DefaultHTTPUploadPort;
+
+        }
+
+        /// <summary>
+        /// The lines of the .socket unit --systemd-socket writes for the upload
+        /// port, where HTTP uploads are taken: on every address of both
+        /// families - the default, and --upload-listen any - or on the one
+        /// --upload-listen says. None with --no-http-uploads.
+        /// </summary>
+        /// <remarks>
+        /// Every address of both families is one socket on [::] that takes
+        /// IPv4 as well - which BindIPv6Only=both says, rather than leaving it
+        /// to the machine's net.ipv6.bindv6only. With --any the unit says so
+        /// already, for the web interface and SSH.
+        /// </remarks>
+        /// <param name="Rest">The log server's own switches, as they were typed.</param>
+        /// <param name="AnyAddress">Whether --any was given.</param>
+        private static IEnumerable<String> UploadListenOf(IReadOnlyList<String>  Rest,
+                                                          Boolean                AnyAddress)
+        {
+
+            if (UploadPortOf(Rest) is not IPPort port)
+                yield break;
+
+            String? listen = null;
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--upload-listen")
+                    listen = Rest[i + 1];
+
+            if (listen is null ||
+                !LogServerSettings.TryParseListen(listen, out var parsed) ||
+                parsed.Value.TryGetValue(out IPvXAddress _))
+            {
+
+                yield return $"ListenStream={port}";
+
+                if (!AnyAddress)
+                    yield return "BindIPv6Only=both";
+
+                yield break;
+
+            }
+
+            // An IPv6 address comes with its brackets.
+            yield return $"ListenStream={parsed.Value}:{port}";
 
         }
 
@@ -204,9 +250,12 @@ namespace cloud.charging.open.LogServer
             // capability where the port is below 1024 - --upload-port 443 -,
             // and ReadWritePaths= where the directory is outside the state
             // directory - --uploads /srv/logs.
+            // --systemd-socket: the upload port held by systemd as well, and
+            // handed over to the upload server at the start.
             if (arguments.Refused(Usage,
                                   MorePorts:        [ UploadPortOf(arguments.Rest) ],
-                                  MoreDirectories:  [ UploadsOf   (arguments.Rest) ]) is Int32 refused)
+                                  MoreDirectories:  [ UploadsOf   (arguments.Rest) ],
+                                  MoreListens:      UploadListenOf(arguments.Rest, arguments.AnyAddress)) is Int32 refused)
                 return refused;
 
             IPPort?      uploadPort    = null;

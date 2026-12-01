@@ -179,7 +179,8 @@ sudo systemctl restart logservercli
 sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 --upload-https-cert /var/lib/logservercli/tls/fullchain.pem --upload-https-key /var/lib/logservercli/tls/privkey.pem --upload-url https://logs.example.org/ | sudo tee /etc/systemd/system/logservercli.service
 ```
 
-A port below 1024 gives the unit `CAP_NET_BIND_SERVICE`, and that alone. The
+A port below 1024 gives the unit `CAP_NET_BIND_SERVICE`, and that alone -
+or none, with [socket activation](#socket-activation). The
 service does not run as root, and certbot's `privkey.pem` is root's alone, so
 the service keeps a copy of its own in its state directory. A deploy hook of
 certbot makes it at every renewal,
@@ -238,11 +239,29 @@ with the service stopped, `chown -R` as above.
 
 ### Socket activation
 
-`--systemd-socket` writes a `.socket` unit beside the service, as in
-[WWCP_Node's README](../libs/WWCP_Node/README.md#socket-activation): systemd
-holds the ports of the web interface and of SSH, and they stay open while the
-service restarts. The upload port is not among them yet - the log server
-opens it itself, as without it.
+systemd holds the ports itself and hands them over at the start - the web
+interface's, SSH's and the upload port - as in
+[WWCP_Node's README](../libs/WWCP_Node/README.md#socket-activation). They are
+open before the log server is and stay open while it restarts: a charging
+station that uploads meanwhile waits rather than being refused. A port below
+1024 needs no capability this way. `--systemd-socket` writes the `.socket`
+unit, with the same switches as the service:
+
+```
+sudo /opt/logservercli/LogServerCLI --systemd-socket --upload-port 443 | sudo tee /etc/systemd/system/logservercli.socket
+sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 | sudo tee /etc/systemd/system/logservercli.service
+sudo systemctl stop logservercli
+sudo systemctl daemon-reload
+sudo systemctl enable --now logservercli.socket
+sudo systemctl start logservercli
+```
+
+The service first, as long as it holds the ports itself: then systemd cannot
+have them for the socket.
+
+The journal then says `The upload port accepts on the socket systemd handed
+over`. A port the configuration file says instead of the command line is not
+in the `.socket` unit: add a `ListenStream=` for it by hand.
 
 ### A watchdog
 

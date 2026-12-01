@@ -250,7 +250,7 @@ The prompt is the console's, and every account's over SSH:
 
 **[deploy/INSTALL.md](deploy/INSTALL.md) is the installation, step by step:**
 building it, the unit, the first sign-in, HTTPS and SFTP from outside, a disk
-of its own for the uploads, updating and removing it.
+of its own for the uploads, socket activation, updating and removing it.
 
 On Linux the log server runs as a systemd service, as every node of
 [WWCP_Node](libs/WWCP_Node/README.md#running-under-systemd) does: no prompt at
@@ -259,7 +259,7 @@ journal, and what it keeps in `/var/lib/logservercli` - the uploads as well,
 as `uploads` is beside the configuration.
 
 ```
-dotnet publish LogServerCLI --configuration Release --runtime linux-x64 --output /opt/logservercli
+dotnet publish LogServerCLI --configuration Release --runtime linux-x64 --self-contained --output /opt/logservercli
 /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub > /etc/systemd/system/logservercli.service
 mkdir -p /etc/logservercli; cp you.pub /etc/logservercli/
 systemctl daemon-reload
@@ -283,6 +283,14 @@ it may read, or use `--upload-https` and the certificate store.
 
 [`deploy/logservercli.service`](deploy/logservercli.service) is the unit as
 `--systemd-unit` writes it without anything else.
+
+`--systemd-socket` writes the `.socket` unit beside it: systemd holds the
+ports itself - the web interface's and SSH's, as for every node, and the
+upload port as well, on the address `--upload-listen` says - and hands them
+over at the start. The upload server accepts on the socket it is handed
+rather than binding one of its own: the port stays open while the service
+restarts, a charging station that uploads meanwhile waits rather than being
+refused, and `--upload-port 443` needs no capability.
 
 
 ### The web interface
