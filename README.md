@@ -83,6 +83,9 @@ says for every start:
 A start that cannot have its port ends there and says which switch to give
 instead.
 
+On a Linux server it runs as a systemd service: [deploy/INSTALL.md](deploy/INSTALL.md)
+says how, step by step.
+
 
 ### Uploaders
 
@@ -245,6 +248,10 @@ The prompt is the console's, and every account's over SSH:
 
 ### As a systemd service
 
+**[deploy/INSTALL.md](deploy/INSTALL.md) is the installation, step by step:**
+building it, the unit, the first sign-in, HTTPS and SFTP from outside, a disk
+of its own for the uploads, updating and removing it.
+
 On Linux the log server runs as a systemd service, as every node of
 [WWCP_Node](libs/WWCP_Node/README.md#running-under-systemd) does: no prompt at
 the console, its command line over SSH alone, `Type=notify`, a log for the
@@ -345,7 +352,7 @@ asks the name and time servers, but makes no uploaders.
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH, SFTP and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
-| `deploy/` | the systemd unit, as `--systemd-unit` writes it |
+| `deploy/` | the systemd unit, as `--systemd-unit` writes it, and [how to install it](deploy/INSTALL.md) |
 | `docs/` | the picture this README begins with: the EV charging test environment, the log server in it |
 | `.github/workflows/` | what runs on every push, and what runs at night |
 | `.github/scripts/` | the start both of them make: the server asked for its web interface, its JSON API, SSH and an upload |
