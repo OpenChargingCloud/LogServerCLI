@@ -20,7 +20,17 @@ SDK and Node 22 or newer, as in the README under
 RHEL 9 and everything after them - on x64 or arm64. An older systemd starts
 the service as well, but leaves out the lines of the hardening it does not
 know yet, and says so in the journal. No .NET: the program is published
-self-contained and brings its runtime along.
+self-contained and brings its runtime along - but not ICU, which .NET takes
+from the system, and which a minimal installation may lack:
+
+```
+sudo apt install libicu76
+```
+
+on Debian 13 - the number is the system's own, `apt-cache search '^libicu[0-9]+$'`
+says it: `libicu72` on Debian 12, `libicu74` on Ubuntu 24.04 - or
+`sudo dnf install libicu` on RHEL. Without it the program ends at once with
+"Couldn't find a valid ICU package installed on the system".
 
 
 ## 2. Building it
@@ -179,8 +189,9 @@ sudo systemctl restart logservercli
 sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 --upload-https-cert /var/lib/logservercli/tls/fullchain.pem --upload-https-key /var/lib/logservercli/tls/privkey.pem --upload-url https://logs.example.org/ | sudo tee /etc/systemd/system/logservercli.service
 ```
 
-A port below 1024 gives the unit `CAP_NET_BIND_SERVICE`, and that alone -
-or none, with [socket activation](#socket-activation). The
+A port below 1024 gives the unit `CAP_NET_BIND_SERVICE`, and that alone;
+with [socket activation](#socket-activation) the port is systemd's and the
+service needs none. The
 service does not run as root, and certbot's `privkey.pem` is root's alone, so
 the service keeps a copy of its own in its state directory. A deploy hook of
 certbot makes it at every renewal,
@@ -248,16 +259,17 @@ station that uploads meanwhile waits rather than being refused. A port below
 unit, with the same switches as the service:
 
 ```
+sudo systemctl stop logservercli
 sudo /opt/logservercli/LogServerCLI --systemd-socket --upload-port 443 | sudo tee /etc/systemd/system/logservercli.socket
 sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 | sudo tee /etc/systemd/system/logservercli.service
-sudo systemctl stop logservercli
 sudo systemctl daemon-reload
 sudo systemctl enable --now logservercli.socket
 sudo systemctl start logservercli
 ```
 
-The service first, as long as it holds the ports itself: then systemd cannot
-have them for the socket.
+The service is stopped first: as long as it holds the ports itself, systemd
+cannot have them for the socket. `systemctl status logservercli.socket` then
+lists the ports under `Listen:`.
 
 The journal then says `The upload port accepts on the socket systemd handed
 over`. A port the configuration file says instead of the command line is not
