@@ -243,6 +243,41 @@ The prompt is the console's, and every account's over SSH:
 `ssh -p 22363 root@127.0.0.1`.
 
 
+### As a systemd service
+
+On Linux the log server runs as a systemd service, as every node of
+[WWCP_Node](libs/WWCP_Node/README.md#running-under-systemd) does: no prompt at
+the console, its command line over SSH alone, `Type=notify`, a log for the
+journal, and what it keeps in `/var/lib/logservercli` - the uploads as well,
+as `uploads` is beside the configuration.
+
+```
+dotnet publish LogServerCLI --configuration Release --runtime linux-x64 --output /opt/logservercli
+/opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub > /etc/systemd/system/logservercli.service
+mkdir -p /etc/logservercli; cp you.pub /etc/logservercli/
+systemctl daemon-reload
+systemctl enable --now logservercli
+journalctl -u logservercli -f
+ssh -p 22363 root@127.0.0.1
+```
+
+`--systemd-unit` writes the unit instead of starting the log server, and
+starts it with the rest of the command line - the upload switches as well.
+Beside the ports of every node it knows the upload port: one below 1024,
+`--upload-port 443`, gives the service `CAP_NET_BIND_SERVICE`. And it knows
+the directory of the uploads: one of its own, `--uploads /srv/logs`, is
+writable behind `ProtectSystem=strict` (`ReadWritePaths=`) - made beforehand,
+and writable by the user systemd makes up for the service (`DynamicUser=yes`).
+What the configuration file says instead is not known when the unit is
+written: change the unit, or say it on its command line. The same for the
+files of `--upload-https-cert` and `--upload-https-key`: certbot's
+`privkey.pem` is root's alone, and the service is not root: give it a copy
+it may read, or use `--upload-https` and the certificate store.
+
+[`deploy/logservercli.service`](deploy/logservercli.service) is the unit as
+`--systemd-unit` writes it without anything else.
+
+
 ### The web interface
 
 http://127.0.0.1:2363/, signed in with an account of the node. Beside what
@@ -310,6 +345,7 @@ asks the name and time servers, but makes no uploaders.
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH, SFTP and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
+| `deploy/` | the systemd unit, as `--systemd-unit` writes it |
 | `docs/` | the picture this README begins with: the EV charging test environment, the log server in it |
 | `.github/workflows/` | what runs on every push, and what runs at night |
 | `.github/scripts/` | the start both of them make: the server asked for its web interface, its JSON API, SSH and an upload |

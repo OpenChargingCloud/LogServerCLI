@@ -143,6 +143,50 @@ namespace cloud.charging.open.LogServer
 
         #endregion
 
+        #region (private static) UploadPortOf(Rest) / UploadsOf(Rest)
+
+        /// <summary>
+        /// The port HTTP uploads are taken on, as the log server's own switches
+        /// say it: --upload-port, the default without it, none with
+        /// --no-http-uploads. For the unit --systemd-unit writes, before these
+        /// switches are read for the start; one a configuration file says
+        /// instead is on the machine the unit is for, and not known here.
+        /// </summary>
+        /// <param name="Rest">The log server's own switches, as they were typed.</param>
+        private static IPPort? UploadPortOf(IReadOnlyList<String> Rest)
+        {
+
+            if (Rest.Contains("--no-http-uploads"))
+                return null;
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--upload-port" && UInt16.TryParse(Rest[i + 1], out var port) && port > 0)
+                    return IPPort.Parse(port);
+
+            return LogServerSettings.DefaultHTTPUploadPort;
+
+        }
+
+        /// <summary>
+        /// Where the uploads are kept, as --uploads says it, for the unit
+        /// --systemd-unit writes: a directory outside the state directory is
+        /// writable there. Null without it - "uploads" beside the
+        /// configuration, in the state directory.
+        /// </summary>
+        /// <param name="Rest">The log server's own switches, as they were typed.</param>
+        private static String? UploadsOf(IReadOnlyList<String> Rest)
+        {
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--uploads")
+                    return Rest[i + 1];
+
+            return null;
+
+        }
+
+        #endregion
+
 
         public static async Task<Int32> Main(String[] Arguments)
         {
@@ -155,7 +199,14 @@ namespace cloud.charging.open.LogServer
             // own, as it was typed.
             var arguments = NodeArguments.Parse(Arguments);
 
-            if (arguments.Refused(Usage) is Int32 refused)
+            // The upload port and the directory of the uploads are the log
+            // server's own, which --systemd-unit gives what they need: the
+            // capability where the port is below 1024 - --upload-port 443 -,
+            // and ReadWritePaths= where the directory is outside the state
+            // directory - --uploads /srv/logs.
+            if (arguments.Refused(Usage,
+                                  MorePorts:        [ UploadPortOf(arguments.Rest) ],
+                                  MoreDirectories:  [ UploadsOf   (arguments.Rest) ]) is Int32 refused)
                 return refused;
 
             IPPort?      uploadPort    = null;
