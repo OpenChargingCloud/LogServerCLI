@@ -58,7 +58,7 @@ and on the server:
 ```
 sudo mkdir -p /opt/logservercli
 sudo cp -r /tmp/logservercli/. /opt/logservercli/
-sudo chmod +x /opt/logservercli/LogServerCLI
+sudo chmod +x /opt/logservercli/cloud.charging.open.LogServer
 rm -r /tmp/logservercli
 ```
 
@@ -85,7 +85,7 @@ over first: `scp ~/.ssh/id_ed25519.pub you@server:` - on Windows
 ## 5. The unit
 
 ```
-sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub | sudo tee /etc/systemd/system/logservercli.service
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub | sudo tee /etc/systemd/system/logservercli.service
 ```
 
 `--systemd-unit` writes the unit and starts nothing. Every other switch on
@@ -186,7 +186,7 @@ sudo systemctl restart logservercli
 ### Uploads over HTTPS on port 443
 
 ```
-sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 --upload-https-cert /var/lib/logservercli/tls/fullchain.pem --upload-https-key /var/lib/logservercli/tls/privkey.pem --upload-url https://logs.example.org/ | sudo tee /etc/systemd/system/logservercli.service
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 --upload-https-cert /var/lib/logservercli/tls/fullchain.pem --upload-https-key /var/lib/logservercli/tls/privkey.pem --upload-url https://logs.example.org/ | sudo tee /etc/systemd/system/logservercli.service
 ```
 
 A port below 1024 gives the unit `CAP_NET_BIND_SERVICE`, and that alone;
@@ -220,7 +220,7 @@ belongs behind TLS, which `--https` and the certificate store, or
 `--https-cert` and `--https-key` as above, give it:
 
 ```
-sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --any --https-cert /var/lib/logservercli/tls/fullchain.pem --https-key /var/lib/logservercli/tls/privkey.pem | sudo tee /etc/systemd/system/logservercli.service
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --any --https-cert /var/lib/logservercli/tls/fullchain.pem --https-key /var/lib/logservercli/tls/privkey.pem | sudo tee /etc/systemd/system/logservercli.service
 ```
 
 and `sudo ufw allow 22363/tcp` for SFTP - and `2363/tcp` only where the web
@@ -231,7 +231,7 @@ interface is to be reached without a tunnel.
 By default the uploads are in `/var/lib/logservercli/uploads`. Elsewhere:
 
 ```
-sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --uploads /srv/logs | sudo tee /etc/systemd/system/logservercli.service
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --uploads /srv/logs | sudo tee /etc/systemd/system/logservercli.service
 ```
 
 The unit makes `/srv/logs` writable (`ReadWritePaths=`), which
@@ -260,8 +260,8 @@ unit, with the same switches as the service:
 
 ```
 sudo systemctl stop logservercli
-sudo /opt/logservercli/LogServerCLI --systemd-socket --upload-port 443 | sudo tee /etc/systemd/system/logservercli.socket
-sudo /opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 | sudo tee /etc/systemd/system/logservercli.service
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-socket --upload-port 443 | sudo tee /etc/systemd/system/logservercli.socket
+sudo /opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub --upload-port 443 | sudo tee /etc/systemd/system/logservercli.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now logservercli.socket
 sudo systemctl start logservercli

@@ -260,7 +260,7 @@ as `uploads` is beside the configuration.
 
 ```
 dotnet publish LogServerCLI --configuration Release --runtime linux-x64 --self-contained --output /opt/logservercli
-/opt/logservercli/LogServerCLI --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub > /etc/systemd/system/logservercli.service
+/opt/logservercli/cloud.charging.open.LogServer --systemd-unit --authorize-ssh-key root=/etc/logservercli/you.pub > /etc/systemd/system/logservercli.service
 mkdir -p /etc/logservercli; cp you.pub /etc/logservercli/
 systemctl daemon-reload
 systemctl enable --now logservercli
