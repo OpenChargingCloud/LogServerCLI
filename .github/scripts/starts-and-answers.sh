@@ -28,7 +28,7 @@ cat > "$tmp/configuration.json" <<'JSON'
 { "logServer": { "httpListen": "127.0.0.1" } }
 JSON
 
-dotnet LogServerCLI/bin/Release/net11.0/LogServerCLI.dll \
+dotnet LogServerCLI/bin/Release/net11.0/cloud.charging.open.LogServer.dll \
     --port          18363 \
     --ssh-port      22463 \
     --upload-port   18863 \

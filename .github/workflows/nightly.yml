@@ -122,7 +122,7 @@ jobs:
 
       - name: The log server runs (Windows)
         if: ${{ runner.os == 'Windows' && !cancelled() }}
-        run: dotnet LogServerCLI/bin/Release/net11.0/LogServerCLI.dll --help
+        run: dotnet LogServerCLI/bin/Release/net11.0/cloud.charging.open.LogServer.dll --help
 
       # The NuGet packages of the whole solution, transitives included, and the
       # npm packages of the web interface. One leg: a property of the

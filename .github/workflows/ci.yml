@@ -113,7 +113,7 @@ jobs:
       # arguments parse, it exits 0.
       - name: The log server runs (Windows)
         if: runner.os == 'Windows'
-        run: dotnet LogServerCLI/bin/Release/net11.0/LogServerCLI.dll --help
+        run: dotnet LogServerCLI/bin/Release/net11.0/cloud.charging.open.LogServer.dll --help
 
       - name: Upload test results
         if: ${{ !cancelled() }}
