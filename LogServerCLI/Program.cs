@@ -17,6 +17,8 @@
 
 #region Usings
 
+using System.Globalization;
+
 using org.GraphDefined.Vanaheimr.Hermod;
 
 using cloud.charging.open.protocols.WWCP.Node;
@@ -45,13 +47,95 @@ namespace cloud.charging.open.LogServer
     public class Program
     {
 
-        #region (private static) Usage
+        #region (internal record) ParsedSwitches
+
+        /// <summary>
+        /// What the log server's own switches on the command line asked for.
+        /// </summary>
+        public sealed record ParsedSwitches(IPPort?                    UploadPort          = null,
+                                            IPAddress?                 UploadListen        = null,
+                                            String?                    Uploads             = null,
+                                            Boolean                    NoHTTP              = false,
+                                            Boolean                    NoSFTP              = false,
+                                            Boolean                    Anonymous           = false,
+                                            WebTLSConfiguration?       UploadTLS           = null,
+                                            UploadClientCertificates?  ClientCertificates  = null,
+                                            Uri?                       UploadURL           = null,
+                                            Int64?                     MaxFileSize         = null,
+                                            Int64?                     MaxTotalSize        = null,
+                                            Int32?                     RetentionDays       = null,
+                                            Boolean                    EvictOldest         = false)
+        {
+
+            /// <summary>
+            /// Apply the switches of this start over the "logServer" section.
+            /// </summary>
+            public LogServerSettings Apply(LogServerSettings Settings)
+
+                => Settings with {
+                       HTTPPort            = UploadPort          ?? Settings.HTTPPort,
+                       HTTPListen          = UploadListen        ?? Settings.HTTPListen,
+                       TLS                 = UploadTLS           ?? Settings.TLS,
+                       ClientCertificates  = ClientCertificates  ?? Settings.ClientCertificates,
+                       PublicURL           = UploadURL           ?? Settings.PublicURL,
+                       Directory           = Uploads             ?? Settings.Directory,
+                       HTTP                = !NoHTTP             && Settings.HTTP,
+                       SFTP                = !NoSFTP             && Settings.SFTP,
+                       AnonymousHTTP       = Anonymous           || Settings.AnonymousHTTP,
+                       MaxFileSize         = MaxFileSize         ?? Settings.MaxFileSize,
+                       MaxTotalSize        = MaxTotalSize        ?? Settings.MaxTotalSize,
+                       RetentionDays       = RetentionDays       ?? Settings.RetentionDays,
+                       EvictOldest         = EvictOldest         || Settings.EvictOldest
+                   };
+
+            /// <summary>
+            /// The port HTTP uploads are taken on, or null with --no-http-uploads.
+            /// </summary>
+            public IPPort? EffectiveUploadPort
+
+                => NoHTTP
+                       ? null
+                       : UploadPort ?? LogServerSettings.DefaultHTTPUploadPort;
+
+            /// <summary>
+            /// The lines of the .socket unit --systemd-socket writes for the
+            /// upload port.
+            /// </summary>
+            public IEnumerable<String> SocketListenLines(Boolean AnyAddress)
+            {
+
+                if (EffectiveUploadPort is not IPPort port)
+                    yield break;
+
+                if (!UploadListen.HasValue ||
+                    UploadListen.Value.TryGetValue(out IPvXAddress _))
+                {
+
+                    yield return $"ListenStream={port}";
+
+                    if (!AnyAddress)
+                        yield return "BindIPv6Only=both";
+
+                    yield break;
+
+                }
+
+                // An IPv6 address comes with its brackets.
+                yield return $"ListenStream={UploadListen.Value}:{port}";
+
+            }
+
+        }
+
+        #endregion
+
+        #region Usage
 
         /// <summary>
         /// What -h shows: every node's switches, in a log server's words, and
         /// the log server's own.
         /// </summary>
-        private static readonly NodeUsage Usage = new (
+        public static readonly NodeUsage Usage = new (
 
             Program:               "LogServerCLI",
             Kind:                  LogServerNode.LogServerKind,
@@ -63,7 +147,8 @@ namespace cloud.charging.open.LogServer
                                    "says otherwise - see the README.",
             CertificateKinds:      LogServerNode.CertificateKinds,
             Synopsis:              [ "[--upload-port <n>]", "[--upload-listen <address>]", "[--upload-https]", "[--upload-https-cert <file>]", "[--upload-https-key <file>]",
-                                     "[--upload-url <url>]", "[--uploads <directory>]", "[--no-http-uploads | --no-sftp-uploads]", "[--anonymous-uploads]" ],
+                                     "[--upload-mtls | --upload-mtls-optional]", "[--upload-url <url>]", "[--uploads <directory>]", "[--no-http-uploads | --no-sftp-uploads]",
+                                     "[--anonymous-uploads]", "[--max-file-size <bytes>]", "[--max-total-size <bytes>]", "[--retention-days <days>]", "[--evict-oldest]" ],
             AfterTheWebInterface: [
                 .. NodeUsage.Wrap("The uploads - each of these says for this start what the \"logServer\" section of the " +
                                   "configuration file says for every start:",
@@ -79,6 +164,8 @@ namespace cloud.charging.open.LogServer
                                                                   "which is the web interface's."),
                 .. NodeUsage.Switch("--upload-https-cert <file>", "the same with the certificate and its intermediates in a PEM file instead - certbot's fullchain.pem."),
                 .. NodeUsage.Switch("--upload-https-key <file>",  "the key that goes with it, where that is in a file of its own - certbot's privkey.pem."),
+                .. NodeUsage.Switch("--upload-mtls",              "require TLS client certificates on the upload port, chaining to an active \"clientRoot\" CA in the certificate store."),
+                .. NodeUsage.Switch("--upload-mtls-optional",     "ask for TLS client certificates on the upload port, while still allowing HTTP Basic Auth when none is presented."),
                 .. NodeUsage.Switch("--upload-url <url>",         "the URL charging stations reach the upload port at - a name rather than an address, a proxy's " +
                                                                   "\"https\" in front - which the banner and the web interface tell them (default: guessed " +
                                                                   "from --upload-listen, or the name of this machine)."),
@@ -87,6 +174,10 @@ namespace cloud.charging.open.LogServer
                 .. NodeUsage.Switch("--no-http-uploads",          "take no uploads by HTTP PUT."),
                 .. NodeUsage.Switch("--no-sftp-uploads",          "take no uploads over SFTP."),
                 .. NodeUsage.Switch("--anonymous-uploads",        "take HTTP uploads without credentials as well - from whoever can reach the port."),
+                .. NodeUsage.Switch("--max-file-size <bytes>",    $"the largest file taken, in bytes (default: {LogServerSettings.DefaultMaxFileSize})."),
+                .. NodeUsage.Switch("--max-total-size <bytes>",   "the most bytes kept across all uploads in the store."),
+                .. NodeUsage.Switch("--retention-days <days>",    "how many days an upload is kept before expiring automatically."),
+                .. NodeUsage.Switch("--evict-oldest",             "when a storage quota is reached, evict the oldest upload(s) rather than refusing."),
                 ""
             ]
 
@@ -143,165 +234,114 @@ namespace cloud.charging.open.LogServer
 
         #endregion
 
-        #region (private static) UploadPortOf(Rest) / UploadListenOf(Rest, AnyAddress) / UploadsOf(Rest)
+
+        #region ParseCommandLine(Arguments, out NodeArgs, out Switches, Out, Error)
 
         /// <summary>
-        /// The port HTTP uploads are taken on, as the log server's own switches
-        /// say it: --upload-port, the default without it, none with
-        /// --no-http-uploads. For the unit --systemd-unit writes, before these
-        /// switches are read for the start; one a configuration file says
-        /// instead is on the machine the unit is for, and not known here.
+        /// Parse and validate every switch on the command line - every node's
+        /// as well as the log server's own - and handle --help, --systemd-unit
+        /// and --systemd-socket.
         /// </summary>
-        /// <param name="Rest">The log server's own switches, as they were typed.</param>
-        private static IPPort? UploadPortOf(IReadOnlyList<String> Rest)
+        /// <returns>An exit code (0 or 2) when the node is not to be started, or null to proceed.</returns>
+        public static Int32? ParseCommandLine(String[]             Arguments,
+                                              out NodeArguments    NodeArgs,
+                                              out ParsedSwitches   Switches,
+                                              TextWriter?          Out    = null,
+                                              TextWriter?          Error  = null)
         {
 
-            if (Rest.Contains("--no-http-uploads"))
-                return null;
+            Out      ??= Console.Out;
+            Error    ??= Console.Error;
+            NodeArgs   = NodeArguments.Parse(Arguments);
+            Switches   = new ParsedSwitches();
 
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--upload-port" && UInt16.TryParse(Rest[i + 1], out var port) && port > 0)
-                    return IPPort.Parse(port);
-
-            return LogServerSettings.DefaultHTTPUploadPort;
-
-        }
-
-        /// <summary>
-        /// The lines of the .socket unit --systemd-socket writes for the upload
-        /// port, where HTTP uploads are taken: on every address of both
-        /// families - the default, and --upload-listen any - or on the one
-        /// --upload-listen says. None with --no-http-uploads.
-        /// </summary>
-        /// <remarks>
-        /// Every address of both families is one socket on [::] that takes
-        /// IPv4 as well - which BindIPv6Only=both says, rather than leaving it
-        /// to the machine's net.ipv6.bindv6only. With --any the unit says so
-        /// already, for the web interface and SSH.
-        /// </remarks>
-        /// <param name="Rest">The log server's own switches, as they were typed.</param>
-        /// <param name="AnyAddress">Whether --any was given.</param>
-        private static IEnumerable<String> UploadListenOf(IReadOnlyList<String>  Rest,
-                                                          Boolean                AnyAddress)
-        {
-
-            if (UploadPortOf(Rest) is not IPPort port)
-                yield break;
-
-            String? listen = null;
-
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--upload-listen")
-                    listen = Rest[i + 1];
-
-            if (listen is null ||
-                !LogServerSettings.TryParseListen(listen, out var parsed) ||
-                parsed.Value.TryGetValue(out IPvXAddress _))
+            // Validate the log server's own switches BEFORE --systemd-unit or
+            // --systemd-socket writes a unit, so that a typo, an invalid port
+            // or listen address, or conflicting TLS flags is refused with exit
+            // code 2 instead of silently producing a broken unit.
+            if (!NodeArgs.WantsHelp && NodeArgs.Problem is null)
             {
 
-                yield return $"ListenStream={port}";
+                var forAUnit = NodeArgs.WantsSystemdUnit || NodeArgs.WantsSystemdSocket;
 
-                if (!AnyAddress)
-                    yield return "BindIPv6Only=both";
+                if (TryParseRest(NodeArgs.Rest, forAUnit, Out, Error, out var parsed) is Int32 switchError)
+                    return switchError;
 
-                yield break;
+                Switches = parsed!;
 
             }
 
-            // An IPv6 address comes with its brackets.
-            yield return $"ListenStream={parsed.Value}:{port}";
-
-        }
-
-        /// <summary>
-        /// Where the uploads are kept, as --uploads says it, for the unit
-        /// --systemd-unit writes: a directory outside the state directory is
-        /// writable there. Null without it - "uploads" beside the
-        /// configuration, in the state directory.
-        /// </summary>
-        /// <param name="Rest">The log server's own switches, as they were typed.</param>
-        private static String? UploadsOf(IReadOnlyList<String> Rest)
-        {
-
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--uploads")
-                    return Rest[i + 1];
+            if (NodeArgs.Refused(Usage,
+                                 Out:              Out,
+                                 Error:            Error,
+                                 MorePorts:        [ Switches.EffectiveUploadPort ],
+                                 MoreDirectories:  [ Switches.Uploads ],
+                                 MoreListens:      Switches.SocketListenLines(NodeArgs.AnyAddress)) is Int32 refused)
+            {
+                return refused;
+            }
 
             return null;
 
         }
 
-        #endregion
-
-
-        public static async Task<Int32> Main(String[] Arguments)
+        private static Int32? TryParseRest(IReadOnlyList<String>  Rest,
+                                           Boolean                ForAUnit,
+                                           TextWriter             Out,
+                                           TextWriter             Error,
+                                           out ParsedSwitches?    Switches)
         {
 
-            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Switches = null;
 
-            #region Arguments
+            IPPort?     uploadPort     = null;
+            IPAddress?  uploadListen   = null;
+            String?     uploads        = null;
+            var         noHTTP         = false;
+            var         noSFTP         = false;
+            var         anonymous      = false;
+            var         uploadHTTPS        = false;
+            var         uploadMTLS         = false;
+            var         uploadMTLSOptional = false;
+            String?     uploadCert         = null;
+            String?     uploadKey      = null;
+            Uri?        uploadURL      = null;
+            Int64?      maxFileSize    = null;
+            Int64?      maxTotalSize   = null;
+            Int32?      retentionDays  = null;
+            var         evictOldest    = false;
 
-            // Every node's switches first. What is left is the log server's
-            // own, as it was typed.
-            var arguments = NodeArguments.Parse(Arguments);
-
-            // The upload port and the directory of the uploads are the log
-            // server's own, which --systemd-unit gives what they need: the
-            // capability where the port is below 1024 - --upload-port 443 -,
-            // and ReadWritePaths= where the directory is outside the state
-            // directory - --uploads /srv/logs.
-            // --systemd-socket: the upload port held by systemd as well, and
-            // handed over to the upload server at the start.
-            if (arguments.Refused(Usage,
-                                  MorePorts:        [ UploadPortOf(arguments.Rest) ],
-                                  MoreDirectories:  [ UploadsOf   (arguments.Rest) ],
-                                  MoreListens:      UploadListenOf(arguments.Rest, arguments.AnyAddress)) is Int32 refused)
-                return refused;
-
-            IPPort?      uploadPort    = null;
-            IPAddress?  uploadListen  = null;
-            String?      uploads       = null;
-            var          noHTTP        = false;
-            var          noSFTP        = false;
-            var          anonymous     = false;
-            var          uploadHTTPS   = false;
-            String?      uploadCert    = null;
-            String?      uploadKey     = null;
-            Uri?         uploadURL     = null;
-
-            var rest = arguments.Rest;
-
-            for (var i = 0; i < rest.Count; i++)
+            for (var i = 0; i < Rest.Count; i++)
             {
-                switch (rest[i])
+                switch (Rest[i])
                 {
 
                     case "--upload-port":
-                        if (i + 1 < rest.Count && UInt16.TryParse(rest[i + 1], out var parsedPort) && parsedPort > 0)
+                        if (i + 1 < Rest.Count && UInt16.TryParse(Rest[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPort) && parsedPort > 0)
                         {
                             uploadPort = IPPort.Parse(parsedPort);
                             i++;
                         }
                         else
                         {
-                            NodeProgram.Say(Console.Error, "Missing or invalid port number after --upload-port!");
+                            NodeProgram.Say(Error, "Missing or invalid port number after --upload-port!");
                             return 2;
                         }
                         break;
 
                     case "--upload-listen":
-                        if (!NodeArguments.TryTakeValue(rest, ref i, out var listenText) ||
-                            !LogServerSettings.TryParseListen(listenText, out uploadListen))
+                        var listenArg = NodeArguments.TryTakeValue(Rest, ref i, out var listenText) ? listenText : null;
+                        if (listenArg is null || !LogServerSettings.TryParseListen(listenArg, out uploadListen))
                         {
-                            NodeProgram.Say(Console.Error, "Missing or invalid address after --upload-listen: an IPv4 or IPv6 address, or \"any\"!");
+                            NodeProgram.Say(Error, "Missing or invalid address after --upload-listen: an IPv4 or IPv6 address, or \"any\"!");
                             return 2;
                         }
                         break;
 
                     case "--uploads":
-                        if (!NodeArguments.TryTakeValue(rest, ref i, out var directory) || String.IsNullOrWhiteSpace(directory))
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var directory) || String.IsNullOrWhiteSpace(directory))
                         {
-                            NodeProgram.Say(Console.Error, "Missing directory after --uploads!");
+                            NodeProgram.Say(Error, "Missing directory after --uploads!");
                             return 2;
                         }
                         uploads = directory;
@@ -323,65 +363,151 @@ namespace cloud.charging.open.LogServer
                         uploadHTTPS = true;
                         break;
 
+                    case "--upload-mtls":
+                        uploadMTLS = true;
+                        break;
+
+                    case "--upload-mtls-optional":
+                        uploadMTLSOptional = true;
+                        break;
+
                     case "--upload-https-cert":
                     case "--upload-https-key":
-                        var which = rest[i];
-                        if (!NodeArguments.TryTakeValue(rest, ref i, out var pemFile) || String.IsNullOrWhiteSpace(pemFile))
+                        var which = Rest[i];
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var pemFile) || String.IsNullOrWhiteSpace(pemFile))
                         {
-                            NodeProgram.Say(Console.Error, $"Missing PEM file after {which}!");
+                            NodeProgram.Say(Error, $"Missing PEM file after {which}!");
                             return 2;
                         }
-                        if (!File.Exists(pemFile))
+                        if (!ForAUnit && !File.Exists(pemFile))
                         {
-                            NodeProgram.Say(Console.Error, $"{which}: there is no file '{pemFile}'.");
+                            NodeProgram.Say(Error, $"{which}: there is no file '{pemFile}'.");
                             return 2;
                         }
                         if (which == "--upload-https-cert")
-                            uploadCert = Path.GetFullPath(pemFile);
+                            uploadCert = ForAUnit ? pemFile : Path.GetFullPath(pemFile);
                         else
-                            uploadKey  = Path.GetFullPath(pemFile);
+                            uploadKey  = ForAUnit ? pemFile : Path.GetFullPath(pemFile);
                         break;
 
                     case "--upload-url":
-                        if (!NodeArguments.TryTakeValue(rest, ref i, out var urlText) ||
-                            !LogServerSettings.TryParsePublicURL(urlText, out uploadURL, out var urlError))
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var urlText))
                         {
-                            NodeProgram.Say(Console.Error, $"Missing or invalid URL after --upload-url, as \"https://logs.example.org:8363/\"!");
+                            NodeProgram.Say(Error, "Missing URL after --upload-url, as \"https://logs.example.org:8363/\"!");
+                            return 2;
+                        }
+                        if (!LogServerSettings.TryParsePublicURL(urlText, out uploadURL, out var urlError))
+                        {
+                            NodeProgram.Say(Error, $"--upload-url: {urlError}");
                             return 2;
                         }
                         break;
 
+                    case "--max-file-size":
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var fileSizeText) ||
+                            !Int64.TryParse(fileSizeText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedFileSize) ||
+                            parsedFileSize < 1)
+                        {
+                            NodeProgram.Say(Error, "Missing or invalid number of bytes after --max-file-size!");
+                            return 2;
+                        }
+                        maxFileSize = parsedFileSize;
+                        break;
+
+                    case "--max-total-size":
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var totalSizeText) ||
+                            !Int64.TryParse(totalSizeText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedTotalSize) ||
+                            parsedTotalSize < 1)
+                        {
+                            NodeProgram.Say(Error, "Missing or invalid number of bytes after --max-total-size!");
+                            return 2;
+                        }
+                        maxTotalSize = parsedTotalSize;
+                        break;
+
+                    case "--retention-days":
+                        if (!NodeArguments.TryTakeValue(Rest, ref i, out var daysText) ||
+                            !Int32.TryParse(daysText, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedDays) ||
+                            parsedDays is < 1 or > LogServerSettings.LongestRetentionDays)
+                        {
+                            NodeProgram.Say(Error, $"Missing or invalid number of days (1..{LogServerSettings.LongestRetentionDays}) after --retention-days!");
+                            return 2;
+                        }
+                        retentionDays = parsedDays;
+                        break;
+
+                    case "--evict-oldest":
+                        evictOldest = true;
+                        break;
+
                     default:
-                        return NodeArguments.Unknown(rest[i], Usage);
+                        return NodeArguments.Unknown(Rest[i], Usage, Out, Error);
 
                 }
             }
 
             if (uploadHTTPS && uploadCert is not null)
             {
-                NodeProgram.Say(Console.Error, "--upload-https shows the certificate store's identity and --upload-https-cert the one in a file: give one of them.");
+                NodeProgram.Say(Error, "--upload-https shows the certificate store's identity and --upload-https-cert the one in a file: give one of them.");
                 return 2;
             }
 
             if (uploadKey is not null && uploadCert is null)
             {
-                NodeProgram.Say(Console.Error, "--upload-https-key is the key of the certificate --upload-https-cert names: give that as well.");
+                NodeProgram.Say(Error, "--upload-https-key is the key of the certificate --upload-https-cert names: give that as well.");
                 return 2;
             }
 
-            if (uploadCert is not null && uploadKey is null && !File.ReadAllText(uploadCert).Contains("PRIVATE KEY", StringComparison.Ordinal))
+            if (!ForAUnit && uploadCert is not null && uploadKey is null && !File.ReadAllText(uploadCert).Contains("PRIVATE KEY", StringComparison.Ordinal))
             {
-                NodeProgram.Say(Console.Error, $"--upload-https-cert: '{uploadCert}' holds no private key. Give the file of its key with --upload-https-key.");
+                NodeProgram.Say(Error, $"--upload-https-cert: '{uploadCert}' holds no private key. Give the file of its key with --upload-https-key.");
                 return 2;
             }
 
-            var uploadTLS = uploadHTTPS        ? new WebTLSConfiguration(WebCertificateSource.Store)
+            if (uploadMTLS && uploadMTLSOptional)
+            {
+                NodeProgram.Say(Error, "--upload-mtls requires a TLS client certificate and --upload-mtls-optional makes it optional: give one of them.");
+                return 2;
+            }
+
+            var uploadTLS = uploadHTTPS            ? new WebTLSConfiguration(WebCertificateSource.Store)
                           : uploadCert is not null ? new WebTLSConfiguration(new WebCertificateSource(uploadCert, uploadKey))
                           : null;
 
-            var root = NodeProgram.RepositoryRoot("LogServerCLI.slnx");
+            UploadClientCertificates? clientCerts = uploadMTLS         ? UploadClientCertificates.Require
+                                                  : uploadMTLSOptional ? UploadClientCertificates.Allow
+                                                  : null;
 
-            #endregion
+            Switches = new ParsedSwitches(UploadPort:          uploadPort,
+                                          UploadListen:        uploadListen,
+                                          Uploads:             uploads,
+                                          NoHTTP:              noHTTP,
+                                          NoSFTP:              noSFTP,
+                                          Anonymous:           anonymous,
+                                          UploadTLS:           uploadTLS,
+                                          ClientCertificates:  clientCerts,
+                                          UploadURL:           uploadURL,
+                                          MaxFileSize:         maxFileSize,
+                                          MaxTotalSize:        maxTotalSize,
+                                          RetentionDays:       retentionDays,
+                                          EvictOldest:         evictOldest);
+
+            return null;
+
+        }
+
+        #endregion
+
+
+        public static async Task<Int32> Main(String[] Arguments)
+        {
+
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+            if (ParseCommandLine(Arguments, out var arguments, out var switches) is Int32 exitCode)
+                return exitCode;
+
+            var root = NodeProgram.RepositoryRoot("LogServerCLI.slnx");
 
             #region The log server
 
@@ -404,16 +530,7 @@ namespace cloud.charging.open.LogServer
 
                            // The switches of this start, over the "logServer"
                            // section: for this start only, never written back.
-                           CommandLine:       settings => settings with {
-                                                  HTTPPort       = uploadPort   ?? settings.HTTPPort,
-                                                  HTTPListen     = uploadListen ?? settings.HTTPListen,
-                                                  TLS            = uploadTLS    ?? settings.TLS,
-                                                  PublicURL      = uploadURL    ?? settings.PublicURL,
-                                                  Directory      = uploads      ?? settings.Directory,
-                                                  HTTP           = !noHTTP && settings.HTTP,
-                                                  SFTP           = !noSFTP && settings.SFTP,
-                                                  AnonymousHTTP  = anonymous || settings.AnonymousHTTP
-                                              }
+                           CommandLine:       switches.Apply
                        );
             }
             catch (Exception e)

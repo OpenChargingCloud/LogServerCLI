@@ -74,11 +74,17 @@ says for every start:
 | `--upload-https` | HTTP uploads over TLS, with the certificate store's identity for the listener `upload` |
 | `--upload-https-cert <file>` | the same with a certificate in a PEM file - certbot's `fullchain.pem` |
 | `--upload-https-key <file>` | its key, where that is a file of its own - certbot's `privkey.pem` |
+| `--upload-mtls` | require TLS client certificates on the upload port (validated against active `clientRoot` CAs in the certificate store) |
+| `--upload-mtls-optional` | ask for TLS client certificates on the upload port, falling back to HTTP Basic Auth when none is presented |
 | `--upload-url <url>` | the URL charging stations reach the upload port at (guessed where not given) |
 | `--uploads <directory>` | where the uploads are kept (`uploads` beside the configuration file) |
 | `--no-http-uploads` | no uploads by HTTP PUT |
 | `--no-sftp-uploads` | no uploads over SFTP |
 | `--anonymous-uploads` | HTTP uploads without credentials as well |
+| `--max-file-size <bytes>` | the largest file taken (100 MiB) |
+| `--max-total-size <bytes>` | the most bytes kept across all uploads |
+| `--retention-days <days>` | how many days an upload is kept before expiring |
+| `--evict-oldest` | evict the oldest upload(s) when a storage quota is reached |
 
 A start that cannot have its port ends there and says which switch to give
 instead.
@@ -98,8 +104,19 @@ uploaders add CS001 The charger in the yard
 ```
 
 which answers with the password of the new account, shown this once.
-`uploaders password CS001` makes it a new one, `uploaders remove CS001` takes
-the role away again; what it uploaded is kept.
+`uploaders disable CS001` temporarily pauses an uploader (refusing HTTP, mTLS
+and SFTP uploads while keeping its password, SSH keys and station binding
+intact), `uploaders enable CS001` lets it upload again, `uploaders password CS001`
+makes it a new password, and `uploaders remove CS001` takes the role away again;
+what it uploaded is kept. By default every uploader is
+bound to its own charging station ID on HTTP PUT, mTLS and SFTP so one charging
+station cannot upload into another's folder; a back end or site gateway that
+uploads on behalf of multiple stations can be granted an explicit allowlist or
+any station (`uploaders stations <name> CS001 CS002`, `uploaders stations <name> any`,
+or `uploaders add backend-hub --any-station`, persisted in `uploader-stations.json`).
+On the **Uploaders** page (or via `POST /api/v1/logServer/uploaders/sshKeys`),
+each uploader's OpenSSH `.pub` or PuTTY RFC 4716 SSH public keys can also be
+listed, authorized and revoked directly for passwordless SFTP uploads.
 
 
 ### Uploading by HTTP PUT
@@ -110,8 +127,11 @@ PUT http://<host>:8363/<file name>
 ```
 
 The body is the file, as it is. Signed in with HTTP Basic Auth as an uploader;
-where the path names no charging station, the station is the uploader. A back
-end that uploads in the name of several stations names each in the path.
+where the path names no charging station, the station is the uploader. By
+default an uploader may upload only for its own charging station (`403` for any
+other station in the path); a back end that uploads in the name of several
+stations is granted those stations (or `anyStation`) on the **Uploaders** page,
+via `POST /api/v1/logServer/uploaders/stations`, or with `uploaders stations`.
 
 What a charging station is given as the location of GetLog or GetDiagnostics:
 
@@ -151,6 +171,14 @@ Over plain HTTP the file and the password cross the network in the clear, and
 the log server says so at every start - unless `publicURL` says `https`, which
 means a proxy in front speaks TLS.
 
+With `"clientCertificates": "require"` (or `--upload-mtls`), the upload port
+enforces mutual TLS (mTLS): every charging station must present a TLS client
+certificate chaining to an active `clientRoot` trust anchor in the node's
+certificate store, and its Common Name (`CN`) identifies the uploader without
+needing a password. `"clientCertificates": "allow"` (`--upload-mtls-optional`)
+accepts mTLS client certificates while still letting stations without one sign
+in via HTTP Basic Auth.
+
 The URL the banner, the prompt and the web interface tell charging stations
 is `publicURL` - `"https://logs.example.org:8363/"`, or a proxy's, a path
 below it included - or `--upload-url`; where neither says it, it is guessed:
@@ -172,13 +200,16 @@ sftp> put diagnostics.log /upload/
 
 Every file put in `/upload` is taken into the store at once, so that the next
 one of the same name never takes its place. The charging station of an SFTP
-upload is the uploader it signed in as.
+upload is the uploader it signed in as, or `<charging station>` when uploaded
+into a subfolder `/upload/<charging station>/<file name>` (for a back end that
+uploads on behalf of several stations).
 
 A file put under `<name>.part` is not done yet: as the white paper "SFTP for
 Logfile Uploads and Firmware Downloads" has it, a station uploads under that
 name and renames it to `<name>` after the last byte - and that rename is what
-is taken in. What an upload left under `.part` and never renamed is taken
-away when the log server starts, and while it runs once it is a day old.
+is taken in. Each `.part` upload is held privately within its own SFTP session
+(so concurrent `.part` uploads of the same name never overwrite each other) and
+is discarded automatically if the session disconnects before renaming.
 
 
 ### The configuration
@@ -189,22 +220,32 @@ section of the log server, with every key and its default:
 ```json
 {
   "logServer": {
-    "directory":          "uploads",
-    "http":               true,
-    "httpListen":         "any",
-    "httpPort":           8363,
-    "tls":                null,
-    "publicURL":          null,
-    "httpUploadTimeout":  3600,
-    "anonymousHTTP":      false,
-    "sftp":               true,
-    "maxFileSize":        104857600
-  },
-  "ssh": {
-    "passwords":          true
+    "directory":             "uploads",
+    "http":                  true,
+    "httpListen":            "any",
+    "httpPort":              8363,
+    "tls":                   null,
+    "clientCertificates":    "off",
+    "publicURL":             null,
+    "httpUploadTimeout":     3600,
+    "anonymousHTTP":         false,
+    "sftp":                  true,
+    "maxFileSize":           104857600,
+    "maxTotalSize":          null,
+    "maxUploads":            null,
+    "maxStationSize":        null,
+    "maxUploadsPerStation":  null,
+    "retentionDays":         null,
+    "minFreeSpace":          null,
+    "maxUploadsPerMinute":   null,
+    "evictOldest":           false
   }
 }
 ```
+
+By default SSH and SFTP require an SSH public key (`"ssh": { "passwords": false }`).
+To allow uploaders to sign in over SFTP with their password as well, add
+`"ssh": { "passwords": true }` to `configuration.json`.
 
 `tls` is `{ "certificate": "store" }` or `{ "certificate": { "fullchain":
 "<file>", "privateKey": "<file>" } }` for HTTPS on the upload port, paths
@@ -212,8 +253,17 @@ beside the configuration file; `publicURL` the URL charging stations are told;
 `httpUploadTimeout` how many seconds one HTTP upload may take from its first
 byte to its last (an hour; at most a day); `maxFileSize` any number of bytes
 a file can have - 10737418240 for 10 GiB, say. An upload is streamed to the
-disk, so Hermod's limit of a body held in memory (8 MiB) is not its limit, and
+disk and hashed on the way, and downloads stream back from the disk the same
+way, so Hermod's limit of a body held in memory (8 MiB) is not its limit, and
 that of a body streamed is 64 bits.
+
+Storage quotas (`maxTotalSize`, `maxUploads`, `maxStationSize`,
+`maxUploadsPerStation`), free-space protection (`minFreeSpace`) and per-minute
+rate limiting (`maxUploadsPerMinute`) protect the disk when a station uploads
+in a fault loop. Reaching a quota refuses new uploads (`507 Insufficient
+Storage` over HTTP) unless `evictOldest` is `true`, which evicts the oldest
+upload(s) to make room. With `retentionDays` set, uploads older than so many
+days expire automatically at startup and while the log server runs.
 
 SFTP is served by default on a log server; `"ssh": { "sftp": false }` switches
 it off for the whole node.
@@ -238,9 +288,11 @@ Content-Type and User-Agent it said.
 Beside every node's commands:
 
 * `logServer` - where it takes uploads, how many it keeps, the newest;
-* `uploads [<charging station>]` - the newest uploads, of every station or of
-  one; `uploads remove <number>` takes one away, its file with it;
-* `uploaders [add <name> [<what it is called>] | password <name> | remove <name>]`.
+* `uploads [<charging station> | search <text>]` - the newest uploads, of every
+  station, of one, or matching a search term; `uploads remove <number>...`,
+  `uploads remove station <name>` or `uploads remove olderThan <days>` removes
+  one or many uploads and their files;
+* `uploaders [add <name> [--any-station] [<what it is called>] | stations <name> own|any|<station...> | disable <name> | enable <name> | password <name> | remove <name>]`.
 
 The prompt is the console's, and every account's over SSH:
 `ssh -p 22363 root@127.0.0.1`.
@@ -302,15 +354,24 @@ three pages of its own:
 
 * **Uploads** - every upload: when, of which charging station, the file, its
   size, HTTP or SFTP, by which uploader, from where; sorted by time, newest or
-  oldest first, filtered by charging station and by uploader (kept in the
-  address of the page, so that it can be sent as a link); a row opened shows
-  its SHA-256, where it is kept, its Content-Type and User-Agent. Each to view
-  as text, to download, and to remove. A new upload appears as it arrives.
+  oldest first, filtered by search text, charging station, uploader and
+  `since`/`until` time window (kept in the address of the page, so that it can
+  be sent as a link); a row opened shows its SHA-256, where it is kept, its
+  Content-Type and User-Agent, and inspects what was uploaded: for `.zip`,
+  `.tar.gz` / `.tgz` and `.tar` archives, every file inside can be browsed,
+  filtered, read inline or downloaded on its own; log and `.gz` files open in a
+  bounded head/tail log viewer with live line filtering. Multiple uploads can
+  be selected to download together as one `.zip` archive or removed in bulk, and
+  a new upload appears as it arrives.
 * **Log server** - how uploads are taken, the URL a charging station is
-  given and where the port listens, the certificate the upload port shows,
-  the `curl` and `sftp` lines to try it with, and what is kept.
-* **Uploaders** - the accounts in the uploader role, how many uploads each
-  made and when last; made with a form, given a new password, taken away.
+  given and where the port listens, the TLS / mTLS status and certificate of
+  the upload port, the `curl` and `sftp` lines to try it with, what is kept,
+  and an editable runtime settings form persisted to `configuration.json`.
+* **Uploaders** - the accounts in the uploader role, which charging stations
+  each may upload for (`own station`, specific allowlist, or `any station`),
+  how many uploads each made and when last; made with a form, bound to charging
+  stations, temporarily paused or re-enabled, given a new password, authorized
+  with OpenSSH or PuTTY SSH public keys for SFTP, or taken away.
 
 The frontend is TypeScript and SCSS, drawn with lit-html and bundled by
 webpack, in `libs/LogServer/LogServer/Frontend`; what every kind of node
@@ -326,13 +387,24 @@ signed in at `/ext/login`:
 |---|---|
 | `GET  v1/logServer` | how the log server stands |
 | `GET  v1/logServer/settings` | the `logServer` section as it is in effect |
-| `GET  v1/logServer/uploads` | the uploads - `?uploader=`, `?chargingStation=`, `?since=`, `?until=`, `?order=newest\|oldest`, `?skip=`, `?take=` |
+| `PUT  v1/logServer/settings` | merge fields into `logServer` in `configuration.json` and apply live runtime settings |
+| `GET  v1/logServer/uploads` | the uploads - `?uploader=`, `?chargingStation=`, `?search=`, `?since=`, `?until=`, `?order=newest\|oldest`, `?skip=`, `?take=` |
+| `GET  v1/logServer/uploads/archive` | stream selected uploads (`?ids=1,2,3`) bundled as one `.zip` archive |
+| `POST v1/logServer/uploads/remove` | bulk-remove uploads (`{ "ids" }` or `{ "chargingStation"?, "olderThanDays"? }`) |
 | `GET  v1/logServer/uploads/{id}` | one upload |
-| `GET  v1/logServer/uploads/{id}/file` | its file; `?inline=true` as text |
+| `GET  v1/logServer/uploads/{id}/file` | its file streamed from the disk; `?inline=true` as text |
+| `GET  v1/logServer/uploads/{id}/inspect` | its kind (`zip`, `tar.gz`, `tar`, `gzip`, `text`, `binary`) and archive entries |
+| `GET  v1/logServer/uploads/{id}/preview` | bounded UTF-8 preview (`?entry=`, `?mode=head\|tail`, `?maxBytes=`) |
+| `GET  v1/logServer/uploads/{id}/entry` | one file extracted from an archive (`?path=`, `?inline=true`) |
 | `POST v1/logServer/uploads/{id}/remove` | the upload and its file taken away |
-| `GET  v1/logServer/uploaders` | the uploaders |
-| `POST v1/logServer/uploaders` | `{ "id", "name"? }` - an uploader more, answered with its password |
+| `GET  v1/logServer/uploaders` | the uploaders (including their station bindings and authorized SSH public keys) |
+| `POST v1/logServer/uploaders` | `{ "id", "name"?, "sshKey"?, "anyStation"?, "allowedStations"? }` - an uploader more, answered with its password |
+| `POST v1/logServer/uploaders/stations` | `{ "id", "anyStation"?, "allowedStations"? }` - configure which charging stations an uploader may upload for |
+| `POST v1/logServer/uploaders/disable` | `{ "id" }` - temporarily pause an uploader without revoking its credentials or station binding |
+| `POST v1/logServer/uploaders/enable` | `{ "id" }` - re-enable a paused uploader |
 | `POST v1/logServer/uploaders/password` | `{ "id" }` - a new password |
+| `POST v1/logServer/uploaders/sshKeys` | `{ "id", "key", "label"? }` - authorize an OpenSSH or PuTTY SSH public key |
+| `POST v1/logServer/uploaders/sshKeys/remove` | `{ "id", "fingerprint" }` - revoke an uploader's SSH public key |
 | `POST v1/logServer/uploaders/remove` | `{ "id" }` - no longer an uploader |
 
 The event stream `v1/events` says `upload` and `uploadRemoved` as they happen.
@@ -353,6 +425,7 @@ asks the name and time servers, but makes no uploaders.
 | | |
 |---|---|
 | `LogServerCLI/` | the command line: the log server's own switches, and its lines of what the console says at a start |
+| `LogServerCLITests/` | tests of the command line switches, systemd unit generation, and `deploy/logservercli.service` |
 | `libs/LogServer/` | the log server itself - its settings, the store of the uploads, the upload port, the SFTP area, the uploaders, its JSON API, what can be typed at it - and its tests |
 | `libs/LogServer/LogServer/Frontend/` | the web interface: TypeScript and SCSS, bundled by webpack |
 | `libs/WWCP_Node/` | what every one of these programs shares |
@@ -369,6 +442,7 @@ asks the name and time servers, but makes no uploaders.
 ### Its tests
 
 ```
+dotnet test LogServerCLITests/LogServerCLITests.csproj
 dotnet test libs/LogServer/LogServerTests/LogServerTests.csproj
 ```
 
@@ -411,6 +485,6 @@ This software is Open Source under the **Affero GPL 3.0 license**.
 We appreciate your participation in this ongoing project, and your help to
 improve it and the e-mobility ICT in general. If you find bugs, want to
 request a feature or send us a pull request, feel free to use the normal
-GitHub features to do so. For this please read the Contributor License
-Agreement carefully and send us a signed copy or use a similar free and
-open license.
+GitHub features to do so. For this please read the [Contributor License Agreement](Contributor%20License%20Agreement.txt)
+carefully and send us a signed copy or use a similar free and open license.
+Security issues may be reported as described in [SECURITY.md](SECURITY.md).

@@ -289,15 +289,22 @@ it stops answering for half a minute.
 | `/etc/systemd/system/logservercli.service` | the unit |
 | `/etc/logservercli/` | your SSH key |
 | `/var/lib/logservercli/` | everything it keeps: `configuration.json`, the accounts, the certificate store, the SSH host key, and the uploads with their `uploads.jsonl` |
-| `/var/log/logservercli/` | its log files, one per UTC day, never deleted |
+| `/var/log/logservercli/` | its log files, one per UTC day |
+| `/etc/logrotate.d/logservercli` | optional log rotation ([`logservercli.logrotate`](logservercli.logrotate)) |
+
+To rotate and compress old log files automatically:
+
+```
+sudo cp deploy/logservercli.logrotate /etc/logrotate.d/logservercli
+```
 
 The configuration file is the one the README describes under
 [The configuration](../README.md#the-configuration); most of it is also changed
-on the web interface. Changed by hand, it holds after
-`sudo systemctl restart logservercli`. `sudo systemctl reload logservercli`
-restarts nothing: it opens the log file anew and reads the certificate store
-again - for logrotate, and for a certificate renewed in the store - but not
-the configuration file.
+on the web interface. `sudo systemctl reload logservercli` restarts nothing: it
+opens the log file anew (for logrotate), reads the certificate store again, and
+reloads live runtime settings of the `logServer` section (quotas, retention,
+rate limits, `publicURL`, `anonymousHTTP`, `clientCertificates`). Changing a
+port, listen address or storage directory takes `sudo systemctl restart logservercli`.
 
 **A backup** is `/var/lib/private/logservercli`, best with the service
 stopped. Its SSH host key is the log server's identity: a server put back

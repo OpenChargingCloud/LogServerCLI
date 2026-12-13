@@ -24,4 +24,5 @@
     <Project Path="libs/Urdr/UrdrTests/UrdrTests.csproj" />
   </Folder>
   <Project Path="LogServerCLI/LogServerCLI.csproj" />
+  <Project Path="LogServerCLITests/LogServerCLITests.csproj" />
 </Solution>

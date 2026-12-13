@@ -1,0 +1,18 @@
+# Log rotation for OpenChargingCloud LogServerCLI (/etc/logrotate.d/logservercli)
+#
+# LogServerCLI writes one log file per UTC day into /var/log/logservercli/.
+# After rotating or compressing old files, SIGHUP ('systemctl reload') makes
+# the running service reopen its current log file without interrupting uploads.
+
+/var/log/logservercli/*.log {
+    daily
+    rotate 30
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    postrotate
+        systemctl reload logservercli.service >/dev/null 2>&1 || true
+    endscript
+}

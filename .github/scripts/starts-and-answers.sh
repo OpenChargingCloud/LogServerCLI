@@ -79,8 +79,14 @@ uploaded="$(curl -sS -o "$tmp/uploaded.json" -w '%{http_code}' -u "CS001:$upload
                  -T "$tmp/diagnostics.log" $put/CS001/diagnostics.log 2>/dev/null || true)"
 uploaded="${uploaded:-000}"
 
+spoofed="$(curl -sS -o /dev/null -w '%{http_code}' -u "CS001:$uploader_password" \
+                -T "$tmp/diagnostics.log" $put/CS002/spoof.log 2>/dev/null || true)"
+spoofed="${spoofed:-000}"
+
 listed="$(curl -sS -b "$tmp/cookies" "$web/api/v1/logServer/uploads?chargingStation=CS001" 2>/dev/null || true)"
 id="$(sed -n 's/^{"id":\([0-9]*\),.*/\1/p' "$tmp/uploaded.json" 2>/dev/null)"
+inspected="$(curl -sS -b "$tmp/cookies" "$web/api/v1/logServer/uploads/${id:-0}/inspect" 2>/dev/null || true)"
+previewed="$(curl -sS -b "$tmp/cookies" "$web/api/v1/logServer/uploads/${id:-0}/preview?mode=tail" 2>/dev/null || true)"
 curl -sS -b "$tmp/cookies" -o "$tmp/downloaded.log" "$web/api/v1/logServer/uploads/${id:-0}/file" 2>/dev/null || true
 
 kill "$pid" 2>/dev/null || true
@@ -93,7 +99,9 @@ echo "PUT without credentials       -> $anonymous"
 echo "Signed in as root             -> ${login:-000}"
 echo "Uploader CS001 made           -> $([ -n "$uploader_password" ] && echo yes || echo no)"
 echo "PUT as CS001                  -> $uploaded"
+echo "PUT cross-station as CS001    -> $spoofed"
 echo "Listed of CS001               -> $(printf '%s' "$listed" | grep -o '"total":[0-9]*' || echo nothing)"
+echo "Inspected upload              -> $(printf '%s' "$inspected" | grep -o '"kind":"[^"]*"' || echo nothing)"
 
 # What the banner says this was built from - in every run, not only a red one.
 awk '/^  built from/ { f = 1 } f && !/^  built from/ && !/^                 / { f = 0 } f' "$tmp/console.log" || true
@@ -119,8 +127,11 @@ esac
 [ "$login" = 201 ]     || { echo "The account of the first start could not sign in."; fault=1; }
 [ -n "$uploader_password" ] || { echo "No uploader could be made over the JSON API."; fault=1; }
 [ "$uploaded" = 201 ]  || { echo "The uploader's HTTP upload answered $uploaded where 201 was expected."; fault=1; }
+[ "$spoofed"  = 403 ]  || { echo "A cross-station HTTP upload by CS001 answered $spoofed where 403 was expected."; fault=1; }
 
 printf '%s' "$listed" | grep -q '"total":1' || { echo "The upload is not listed among those of CS001."; fault=1; }
+printf '%s' "$inspected" | grep -q '"kind":"text"' || { echo "The upload was not inspected as text."; fault=1; }
+printf '%s' "$previewed" | grep -q '"binary":false' || { echo "The upload preview failed."; fault=1; }
 cmp -s "$tmp/diagnostics.log" "$tmp/downloaded.log" || { echo "The file downloaded is not the file uploaded."; fault=1; }
 
 if [ "$fault" != 0 ]; then

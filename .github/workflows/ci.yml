@@ -95,6 +95,10 @@ jobs:
       # refused, a new password and a removed uploader shutting the old
       # credentials out - and WWCP_Node's conformance suite asked of a log
       # server, its web interface among it. Nothing in them leaves the machine.
+      - name: Test the command line
+        timeout-minutes: 5
+        run: dotnet test LogServerCLITests/LogServerCLITests.csproj --configuration Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=cli-${{ matrix.leg }}.trx" --results-directory artifacts
+
       - name: Test the log server
         timeout-minutes: 20
         run: dotnet test libs/LogServer/LogServerTests/LogServerTests.csproj --configuration Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.leg }}.trx" --results-directory artifacts

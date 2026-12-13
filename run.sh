@@ -14,4 +14,8 @@
 set -e
 cd "$(dirname "$0")"
 
+if [ ! -f "LogServerCLI/bin/Debug/net11.0/cloud.charging.open.LogServer.dll" ]; then
+    dotnet build LogServerCLI.slnx
+fi
+
 dotnet run --no-build --no-restore --project LogServerCLI -- "$@"
