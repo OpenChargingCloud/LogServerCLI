@@ -19,6 +19,7 @@ CI. Nearly all of the code is in submodules, each a repository of its own.
 | `libs/WWCP_Node/` | what every node of the family shares: accounts, configuration, certificates, SSH, log, systemd, and `Frontend/` |
 | `libs/Hermod/` | HTTP, TLS, SSH, SFTP, DNS |
 | `libs/Norn/`, `libs/Urdr/`, `libs/Styx/` | NTS/NTP, time stamps, basics |
+| `libs/MetrologicalCBOR.NET/`, `libs/COSE.NET/`, `libs/TOTP.NET/` | what Styx, WWCP_Core and Hermod need beside them: CBOR with units, signatures, one-time passwords |
 | `libs/WWCP_Core/` | only `WWCP_CoreData` is used; the rest is not in the solution, and need not build here |
 
 Make a change where it belongs: what is only about uploads goes into
@@ -39,6 +40,9 @@ dotnet run --project LogServerCLI -- --help
 
 * The build runs `npm ci` and webpack when the frontend's inputs changed, and
   embeds the result. `-p:SkipFrontendBuild=true` leaves that out.
+* COSE.NET carries a MetrologicalCBOR.NET of its own. `MetrologicalCBORProject`
+  in `Directory.Build.props` has every project build the one in `libs/`
+  instead. Keep that: two copies are two types that do not match.
 * The program is `cloud.charging.open.LogServer` (`.dll`, `.exe`), not
   `LogServerCLI`. That name comes from `AssemblyName` and is repeated in
   `ci.yml`, `nightly.yml`, `starts-and-answers.sh`, `run.sh`, the README and
